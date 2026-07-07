@@ -1,6 +1,16 @@
 # Bmark
 
-Fast local shortlink and bookmark manager.
+Fast local shortlink and bookmark manager. It's a CLI backed by a SQLite database (via Ecto), exposed entirely through the `mix bmark` task — there is no server or web layer.
+
+The database lives at `~/.config/bmark/database.sqlite3`.
+
+## Setup
+
+```bash
+mix deps.get       # install dependencies
+mix ecto.create    # create the SQLite database
+mix ecto.migrate   # run migrations
+```
 
 ## Commands
 
@@ -36,6 +46,18 @@ Get a link by alias:
 mix bmark get <short_alias>
 ```
 
+Output a link as JSON (composable with `jq`):
+
+```bash
+mix bmark get <short_alias> --json
+```
+
+Copy a link's URL to the clipboard:
+
+```bash
+mix bmark get <short_alias> --copy
+```
+
 Open a link in the default browser:
 
 ```bash
@@ -55,6 +77,8 @@ Open a link in incognito/private mode:
 ```bash
 mix bmark open --incognito <short_alias>
 ```
+
+Incognito is supported on Linux (Chrome/Chromium/Brave/Firefox), macOS (via `open -na`), and Windows (via `start`), picking the first available browser.
 
 Open by search in incognito/private mode:
 
@@ -96,6 +120,30 @@ Show top visited links:
 
 ```bash
 mix bmark list --top <count>
+```
+
+Sort the list by a field (`alias`, `visits`, `recent`, or `created`):
+
+```bash
+mix bmark list --sort recent
+```
+
+Output the list as JSON:
+
+```bash
+mix bmark list --json
+```
+
+List all tags with their usage counts:
+
+```bash
+mix bmark tags
+```
+
+Output tag counts as JSON:
+
+```bash
+mix bmark tags --json
 ```
 
 Export all links to a JSON file:
@@ -162,8 +210,9 @@ mix bmark a <short_alias> <original_url>
 mix bmark e <short_alias> --url <original_url>
 mix bmark g <short_alias>
 mix bmark o <short_alias>
-mix bmark r <short_alias>
+mix bmark r <short_alias>          # also: del, delete
 mix bmark ls
+mix bmark tg
 mix bmark ex <file_path>
 mix bmark im <file_path>
 mix bmark bk

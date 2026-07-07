@@ -1,18 +1,7 @@
 defmodule Bmark.CLI.Aliases do
-  @aliases %{
-    "a" => "add",
-    "g" => "get",
-    "o" => "open",
-    "r" => "rm",
-    "e" => "edit",
-    "del" => "rm",
-    "delete" => "rm",
-    "ls" => "list",
-    "ex" => "export",
-    "im" => "import",
-    "bk" => "backup",
-    "c" => "completion"
-  }
+  @moduledoc "Rewrites short command aliases (e.g. `a` → `add`, `ls` → `list`, `del`/`delete` → `rm`) to their canonical command word. The alias map is derived from `Bmark.CLI.Spec`."
+
+  @aliases Bmark.CLI.Spec.alias_map()
 
   def expand([command | rest]) do
     [Map.get(@aliases, command, command) | rest]

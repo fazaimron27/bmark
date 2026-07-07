@@ -1,39 +1,22 @@
 defmodule Bmark.CLI.Help do
+  @moduledoc "Renders the `mix bmark help` usage text and the invalid-command fallback. Usage/alias lines are derived from `Bmark.CLI.Spec`."
+
+  alias Bmark.CLI.Spec
+
+  @doc "Prints the usage/aliases help and returns `result` unchanged (so callers pass through `:ok` or an error)."
   def print(result) do
     IO.puts("bmark - local bookmark manager")
     IO.puts("")
     IO.puts("Usage:")
-    IO.puts("  mix bmark add <short_alias> <original_url> [--tags <comma_separated_tags>]")
-
-    IO.puts(
-      "  mix bmark edit <short_alias> [--url <original_url>] [--tags <comma_separated_tags>] [--rename <new_alias>]"
-    )
-
-    IO.puts("  mix bmark get <short_alias>")
-    IO.puts("  mix bmark open [--incognito] <short_alias>")
-    IO.puts("  mix bmark open [--incognito] --search <text>")
-    IO.puts("  mix bmark rm <short_alias>")
-
-    IO.puts(
-      "  mix bmark list [--prefix <alias_prefix>] [--tag <tag>] [--search <text>] [--top <count>]"
-    )
-
-    IO.puts("  mix bmark export <file_path>")
-    IO.puts("  mix bmark import <file_path> [--mode <skip|upsert>] [--dry-run]")
-    IO.puts("  mix bmark backup [--dir <directory>]")
-    IO.puts("  mix bmark completion fish")
-
-    IO.puts("  mix bmark help")
+    Enum.each(Spec.usage_lines(), fn usage -> IO.puts("  mix bmark #{usage}") end)
     IO.puts("")
     IO.puts("Aliases:")
-
-    IO.puts(
-      "  a => add, e => edit, g => get, o => open, r|del|delete => rm, ls => list, ex => export, im => import, bk => backup, c => completion"
-    )
+    IO.puts("  #{Spec.aliases_line()}")
 
     result
   end
 
+  @doc "Prints the help text and returns `{:error, :invalid_command}` for unrecognized commands."
   def invalid_command do
     print({:error, :invalid_command})
   end

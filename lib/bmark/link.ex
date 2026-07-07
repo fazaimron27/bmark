@@ -1,4 +1,14 @@
 defmodule Bmark.Link do
+  @moduledoc """
+  The `links` schema and its changeset — the home of data-level validation.
+
+  A link is an alias pointing at a URL, with a visit counter and a
+  comma-delimited `tags` string. The changeset enforces the data contract:
+  alias and URL are required, the alias has no whitespace, the URL is a
+  well-formed `http`/`https` URL with a host, tags match the allowed charset
+  (see `Bmark.Tags`), and the alias is unique.
+  """
+
   use Ecto.Schema
   import Ecto.Changeset
 
@@ -11,6 +21,7 @@ defmodule Bmark.Link do
     timestamps()
   end
 
+  @doc "Builds an insert/update changeset for a link, applying all validations described above."
   def changeset(link, attrs) do
     link
     |> cast(attrs, [:short_alias, :original_url, :visit_count, :tags])
@@ -44,11 +55,9 @@ defmodule Bmark.Link do
   defp validate_tags(changeset) do
     validate_change(changeset, :tags, fn :tags, value ->
       value
-      |> String.split(",", trim: true)
-      |> Enum.map(&String.trim/1)
-      |> Enum.reject(&(&1 == ""))
+      |> Bmark.Tags.split()
       |> Enum.flat_map(fn tag ->
-        if Regex.match?(~r/^[a-z0-9][a-z0-9_-]*$/i, tag) do
+        if Bmark.Tags.valid?(tag) do
           []
         else
           [tags: "contains invalid tag '#{tag}'"]

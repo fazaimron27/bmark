@@ -1,9 +1,23 @@
 defmodule Bmark.Backup do
+  @moduledoc """
+  JSON import, export, and backup of links.
+
+  Exports write a versioned payload — a map with `format_version`, `exported_at`,
+  and a `links` array. Imports accept either that object shape or a bare array
+  of link objects, and support `:skip` (leave existing aliases untouched) or
+  `:upsert` (update them) modes, plus a `:dry_run` that reports what would
+  happen without writing.
+  """
+
   alias Bmark.CLI.Helpers
   alias Bmark.Links
 
   @default_format_version 1
 
+  @doc """
+  Exports all links to `file_path` as a pretty-printed JSON payload, creating
+  parent directories as needed. Returns `{:ok, count}` on success.
+  """
   def export_to_file(file_path) when is_binary(file_path) do
     links = Links.list_links()
 
@@ -20,6 +34,20 @@ defmodule Bmark.Backup do
     end
   end
 
+  @doc """
+  Imports links from the JSON file at `file_path`.
+
+  Options:
+
+    * `:mode` — `:skip` (default) leaves existing aliases untouched; `:upsert`
+      updates them.
+    * `:dry_run` — when `true`, nothing is written and the result includes a
+      `:preview` of each row's intended action.
+
+  Returns `{:ok, result}` with `:created`, `:updated`, `:skipped`, and `:failed`
+  counts, or `{:error, reason}` (`:file_not_found`, `:invalid_json`,
+  `:invalid_format`, ...).
+  """
   def import_from_file(file_path, opts \\ []) when is_binary(file_path) and is_list(opts) do
     mode = Keyword.get(opts, :mode, :skip)
     dry_run = Keyword.get(opts, :dry_run, false)
@@ -39,6 +67,7 @@ defmodule Bmark.Backup do
     end
   end
 
+  @doc "Builds a timestamped backup file path (`bmark-backup-YYYYMMDD-HHMMSS.json`) inside `dir`."
   def build_backup_file_path(dir) when is_binary(dir) do
     timestamp =
       DateTime.utc_now()
@@ -75,23 +104,47 @@ defmodule Bmark.Backup do
   end
 
   defp import_links(links, mode, dry_run) when mode in [:skip, :upsert] and is_boolean(dry_run) do
-    result = %{created: 0, updated: 0, skipped: 0, failed: 0, preview: []}
+    # A dry run writes nothing, so it needs no transaction. A real import may
+    # write many rows; wrap it so an unexpected failure (e.g. a DB error)
+    # rolls the whole import back instead of leaving the database half-updated.
+    if dry_run do
+      {:ok, run_import(links, mode, dry_run)}
+    else
+      Links.transaction(fn -> run_import(links, mode, dry_run) end)
+    end
+  end
 
-    Enum.reduce(links, {:ok, result}, fn entry, {:ok, acc} ->
-      import_entry(entry, mode, dry_run, acc)
-    end)
+  defp run_import(links, mode, dry_run) do
+    result = %{created: 0, updated: 0, skipped: 0, failed: 0, preview: [], seen: MapSet.new()}
+
+    {:ok, acc} =
+      Enum.reduce(links, {:ok, result}, fn entry, {:ok, acc} ->
+        import_entry(entry, mode, dry_run, acc)
+      end)
+
+    # Preview rows are prepended during the reduce (O(1) each, vs. O(n) append),
+    # so reverse once here to restore file order before returning.
+    acc
+    |> Map.update!(:preview, &Enum.reverse/1)
+    |> Map.delete(:seen)
   end
 
   defp import_entry(entry, mode, dry_run, acc) when is_map(entry) do
     with {:ok, attrs} <- normalize_entry(entry) do
+      # During a dry run nothing is written, so track aliases we've already
+      # "created" this run to mirror how a real import would treat duplicates
+      # within the same file (the second occurrence is no longer new).
+      already_seen = MapSet.member?(acc.seen, attrs.short_alias)
+
       case Links.get_link_by_alias(attrs.short_alias) do
-        nil ->
+        nil when not already_seen ->
           if dry_run do
             {:ok,
              %{
                acc
                | created: acc.created + 1,
-                 preview: acc.preview ++ [preview_row(:create, attrs)]
+                 seen: MapSet.put(acc.seen, attrs.short_alias),
+                 preview: [preview_row(:create, attrs) | acc.preview]
              }}
           else
             case Links.create_link(attrs) do
@@ -109,7 +162,7 @@ defmodule Bmark.Backup do
              %{
                acc
                | skipped: acc.skipped + 1,
-                 preview: acc.preview ++ [preview_row(:skip, attrs)]
+                 preview: [preview_row(:skip, attrs) | acc.preview]
              }}
           else
             {:ok, %{acc | skipped: acc.skipped + 1}}
@@ -121,7 +174,7 @@ defmodule Bmark.Backup do
              %{
                acc
                | updated: acc.updated + 1,
-                 preview: acc.preview ++ [preview_row(:update, attrs)]
+                 preview: [preview_row(:update, attrs) | acc.preview]
              }}
           else
             case Links.update_link_by_alias(attrs.short_alias, attrs) do
@@ -136,7 +189,7 @@ defmodule Bmark.Backup do
     else
       {:error, :invalid_entry} ->
         {:ok,
-         %{acc | failed: acc.failed + 1, preview: acc.preview ++ [preview_row(:failed, entry)]}}
+         %{acc | failed: acc.failed + 1, preview: [preview_row(:failed, entry) | acc.preview]}}
     end
   end
 
@@ -145,7 +198,7 @@ defmodule Bmark.Backup do
       {:ok,
        %{acc | failed: acc.failed + 1, preview: acc.preview ++ [preview_row(:failed, entry)]}}
 
-  def preview_row(action, attrs) do
+  defp preview_row(action, attrs) do
     %{
       action: action,
       short_alias: Map.get(attrs, :short_alias) || Map.get(attrs, "short_alias") || "unknown",

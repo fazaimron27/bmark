@@ -1,19 +1,18 @@
 defmodule Bmark.CLI do
+  @moduledoc """
+  Entry point for the CLI pipeline, invoked from `Mix.Tasks.Bmark`.
+
+  Expands short command aliases (`Bmark.CLI.Aliases`) and then dispatches to
+  `Bmark.CLI.Commands`.
+  """
+
   alias Bmark.CLI.Aliases
   alias Bmark.CLI.Commands
-  alias Bmark.CLI.Opening
 
+  @doc "Runs a raw `mix bmark` argument list through alias expansion and command dispatch."
   def run(args) do
     args
     |> Aliases.expand()
     |> Commands.run()
-  end
-
-  def default_open_url(url) do
-    Opening.default_open_url(url)
-  end
-
-  def default_open_url(url, opts) do
-    Opening.default_open_url(url, opts)
   end
 end

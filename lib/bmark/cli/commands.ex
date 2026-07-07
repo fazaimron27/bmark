@@ -1,5 +1,17 @@
 defmodule Bmark.CLI.Commands do
+  @moduledoc """
+  The dispatch hub: pattern-matches on the (alias-expanded) command word and
+  runs each command.
+
+  Every clause follows the same shape — delegate argument parsing to
+  `Bmark.CLI.Options`, call into a context module (`Bmark.Links`,
+  `Bmark.Backup`, `Bmark.CLI.Opening`), print user-facing output with `IO.puts`,
+  and return `:ok` or `{:error, reason}` for the shell. A catch-all clause
+  routes unknown commands to `Bmark.CLI.Help.invalid_command/0`.
+  """
+
   alias Bmark.Backup
+  alias Bmark.CLI.Clipboard
   alias Bmark.CLI.Completion
   alias Bmark.CLI.Help
   alias Bmark.CLI.Helpers
@@ -30,41 +42,46 @@ defmodule Bmark.CLI.Commands do
     end
   end
 
-  def run(["get", short_alias]) do
-    case Links.get_link_by_alias(short_alias) do
-      nil ->
-        IO.puts("No link found for alias: #{short_alias}")
-        {:error, :not_found}
+  def run(["get" | args]) do
+    with {:ok, {short_alias, get_opts}} <- parse_get_options(args) do
+      case Links.get_link_by_alias(short_alias) do
+        nil ->
+          IO.puts("No link found for alias: #{short_alias}")
+          {:error, :not_found}
 
-      link ->
-        IO.puts(link.original_url)
-        :ok
+        link ->
+          render_get(link, get_opts)
+      end
     end
   end
 
   def run(["edit" | args]) do
-    with {:ok, {short_alias, attrs}} <- parse_edit_options(args),
-         {:ok, link} <- Links.update_link_by_alias(short_alias, attrs) do
-      IO.puts("Updated #{short_alias} -> #{link.short_alias} (#{link.original_url})")
-      :ok
-    else
-      {:error, :invalid_command} ->
-        {:error, :invalid_command}
+    with {:ok, {short_alias, attrs}} <- parse_edit_options(args) do
+      case Links.update_link_by_alias(short_alias, attrs) do
+        {:ok, link} ->
+          IO.puts("Updated #{short_alias} -> #{link.short_alias} (#{link.original_url})")
+          :ok
 
-      {:error, :not_found} ->
-        IO.puts("No link found for alias: #{hd(args)}")
-        {:error, :not_found}
+        {:error, :not_found} ->
+          IO.puts("No link found for alias: #{short_alias}")
+          {:error, :not_found}
 
-      {:error, changeset} ->
-        IO.puts("Failed to update link: #{Helpers.format_errors(changeset)}")
-        {:error, :invalid_input}
+        {:error, changeset} ->
+          IO.puts("Failed to update link: #{Helpers.format_errors(changeset)}")
+          {:error, :invalid_input}
+      end
     end
   end
 
   def run(["rm", short_alias]) do
+    # Capture the record before deleting so we can print a restore hint — rm is
+    # otherwise irreversible, and this keeps recovery scriptable (no prompt).
+    link = Links.get_link_by_alias(short_alias)
+
     case Links.delete_link_by_alias(short_alias) do
       {:ok, _link} ->
         IO.puts("Removed alias: #{short_alias}")
+        IO.puts("Restore with: #{restore_command(link)}")
         :ok
 
       {:error, :not_found} ->
@@ -75,7 +92,25 @@ defmodule Bmark.CLI.Commands do
 
   def run(["list" | args]) do
     with {:ok, list_opts} <- parse_list_options(args) do
-      Output.render_links(Links.list_links(list_opts))
+      links = Links.list_links(Keyword.delete(list_opts, :json))
+
+      if Keyword.get(list_opts, :json, false) do
+        Output.render_links_json(links)
+      else
+        Output.render_links(links)
+      end
+    end
+  end
+
+  def run(["tags" | args]) do
+    with {:ok, tags_opts} <- parse_tags_options(args) do
+      tag_counts = Links.list_tags()
+
+      if Keyword.get(tags_opts, :json, false) do
+        Output.render_tags_json(tag_counts)
+      else
+        Output.render_tags(tag_counts)
+      end
     end
   end
 
@@ -187,12 +222,61 @@ defmodule Bmark.CLI.Commands do
 
   def run(_args), do: Help.invalid_command()
 
+  # Renders a `get` result per flags: JSON, clipboard copy, and/or the plain URL.
+  # `--json` and `--copy` compose; with neither, prints the URL as before.
+  defp render_get(link, get_opts) do
+    if Keyword.get(get_opts, :json, false) do
+      Output.render_link_json(link)
+    else
+      IO.puts(link.original_url)
+    end
+
+    if Keyword.get(get_opts, :copy, false) do
+      copy_url(link.original_url)
+    else
+      :ok
+    end
+  end
+
+  defp copy_url(url) do
+    case Clipboard.copy(url) do
+      :ok ->
+        IO.puts("Copied to clipboard")
+        :ok
+
+      {:error, reason} ->
+        IO.puts("Failed to copy to clipboard: #{inspect(reason)}")
+        {:error, :copy_failed}
+    end
+  end
+
+  # Builds a ready-to-run command that recreates a just-deleted link, including
+  # its tags (visit_count is not restorable via `add` and is intentionally lost).
+  defp restore_command(nil), do: "mix bmark add <short_alias> <original_url>"
+
+  defp restore_command(link) do
+    base = "mix bmark add #{link.short_alias} #{link.original_url}"
+
+    case String.trim(link.tags || "") do
+      "" -> base
+      tags -> "#{base} --tags #{tags}"
+    end
+  end
+
   defp parse_add_options(args) do
     Options.parse_add_options(args, &invalid_command/0)
   end
 
+  defp parse_get_options(args) do
+    Options.parse_get_options(args, &invalid_command/0)
+  end
+
   defp parse_list_options(args) do
     Options.parse_list_options(args, &invalid_command/0)
+  end
+
+  defp parse_tags_options(args) do
+    Options.parse_tags_options(args, &invalid_command/0)
   end
 
   defp parse_edit_options(args) do

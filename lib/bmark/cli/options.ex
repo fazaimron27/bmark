@@ -1,18 +1,39 @@
 defmodule Bmark.CLI.Options do
-  alias Bmark.CLI.Helpers
+  @moduledoc """
+  Pure argument and flag parsing for each subcommand.
 
-  @add_switches [tags: :string]
-  @add_aliases [T: :tags]
-  @edit_switches [url: :string, tags: :string, rename: :string]
-  @edit_aliases [u: :url, T: :tags, r: :rename]
-  @list_switches [prefix: :string, top: :integer, tag: :string, search: :string]
-  @list_aliases [p: :prefix, t: :top, T: :tag, s: :search]
-  @open_switches [incognito: :boolean, search: :string]
-  @open_aliases [i: :incognito, s: :search]
-  @import_switches [mode: :string, dry_run: :boolean]
-  @import_aliases [m: :mode, n: :dry_run]
-  @backup_switches [dir: :string]
-  @backup_aliases [d: :dir]
+  Every parser takes an `invalid_command_handler` callback (invoked on malformed
+  flags) and returns `{:ok, parsed}` or `{:error, :invalid_command}`. This layer
+  validates flag *shape* only — presence, arity, empty strings, positive
+  integers, allowed enum values. Data-level validation (URL scheme, alias/tag
+  charset, uniqueness) belongs to `Bmark.Link`'s changeset, not here.
+  """
+
+  alias Bmark.CLI.Helpers
+  alias Bmark.CLI.Spec
+
+  # The OptionParser switch/alias lists are derived from `Bmark.CLI.Spec` so flag
+  # names, shorts, and types stay in sync with the help text and completion
+  # script. Only the shape-validation `cond`s below are bespoke per command.
+  @add_switches Spec.switches("add")
+  @add_aliases Spec.parser_aliases("add")
+  @edit_switches Spec.switches("edit")
+  @edit_aliases Spec.parser_aliases("edit")
+  @get_switches Spec.switches("get")
+  @get_aliases Spec.parser_aliases("get")
+  @list_switches Spec.switches("list")
+  @list_aliases Spec.parser_aliases("list")
+  @tags_switches Spec.switches("tags")
+  @tags_aliases Spec.parser_aliases("tags")
+  @open_switches Spec.switches("open")
+  @open_aliases Spec.parser_aliases("open")
+  @import_switches Spec.switches("import")
+  @import_aliases Spec.parser_aliases("import")
+  @backup_switches Spec.switches("backup")
+  @backup_aliases Spec.parser_aliases("backup")
+
+  # Allowed values for `list --sort`, sourced from the spec's flag metadata.
+  @sort_fields Spec.sort_values()
 
   def parse_add_options(args, invalid_command_handler) do
     {opts, rest, invalid} =
@@ -60,6 +81,46 @@ defmodule Bmark.CLI.Options do
       Keyword.has_key?(opts, :search) and String.trim(opts[:search]) == "" ->
         IO.puts("--search cannot be empty")
         {:error, :invalid_command}
+
+      Keyword.has_key?(opts, :sort) and opts[:sort] not in @sort_fields ->
+        IO.puts("--sort must be one of: #{Enum.join(@sort_fields, ", ")}")
+        {:error, :invalid_command}
+
+      true ->
+        {:ok, opts}
+    end
+  end
+
+  def parse_get_options(args, invalid_command_handler) do
+    {opts, rest, invalid} =
+      OptionParser.parse(args, strict: @get_switches, aliases: @get_aliases)
+
+    cond do
+      invalid != [] ->
+        IO.puts("Invalid get options")
+        invalid_command_handler.()
+
+      length(rest) != 1 ->
+        IO.puts("Usage: mix bmark get <short_alias> [--json] [--copy]")
+        {:error, :invalid_command}
+
+      true ->
+        {:ok, {hd(rest), opts}}
+    end
+  end
+
+  def parse_tags_options(args, invalid_command_handler) do
+    {opts, rest, invalid} =
+      OptionParser.parse(args, strict: @tags_switches, aliases: @tags_aliases)
+
+    cond do
+      invalid != [] ->
+        IO.puts("Invalid tags options")
+        invalid_command_handler.()
+
+      rest != [] ->
+        IO.puts("Usage: mix bmark tags [--json]")
+        invalid_command_handler.()
 
       true ->
         {:ok, opts}

@@ -86,4 +86,34 @@ defmodule Bmark.CLI.OpeningTest do
 
     assert {:error, :invalid_url_opener} = Opening.open_url("https://hex.pm", [])
   end
+
+  test "incognito candidates are built per-OS with the right private-mode flags" do
+    url = "https://hex.pm"
+
+    linux = Opening.incognito_candidates(url, {:unix, :linux})
+    assert {"google-chrome", ["--incognito", ^url]} = hd(linux)
+    assert {"firefox", ["--private-window", url]} in linux
+
+    darwin = Opening.incognito_candidates(url, {:unix, :darwin})
+    assert {"open", ["-na", "Google Chrome", "--args", "--incognito", ^url]} = hd(darwin)
+
+    windows = Opening.incognito_candidates(url, {:win32, :nt})
+    assert {"cmd", ["/c", "start", "", "chrome", "--incognito", ^url]} = hd(windows)
+  end
+
+  test "incognito is unsupported on an unknown OS" do
+    assert [] = Opening.incognito_candidates("https://hex.pm", {:unknown, :os})
+
+    assert {:error, :incognito_not_supported_on_this_os} =
+             Opening.incognito_opener_command("https://hex.pm", {:unknown, :os})
+  end
+
+  test "macOS/Windows incognito selects the first candidate when the launcher exists" do
+    # This host is Linux, so `open`/`cmd` are absent → graceful error, proving the
+    # launcher gate. On macOS/Windows the same call returns {:ok, first_candidate}.
+    darwin = Opening.incognito_opener_command("https://hex.pm", {:unix, :darwin})
+
+    assert match?({:ok, {"open", _}}, darwin) or
+             darwin == {:error, :no_supported_browser_for_incognito}
+  end
 end

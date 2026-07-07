@@ -1,6 +1,9 @@
 defmodule Bmark.CLI.Output do
+  @moduledoc "Renders links as an aligned text table (URLs truncated) or as JSON for terminal display."
+
   @max_url_length 60
 
+  @doc "Prints `links` as a table, or a \"No bookmarks saved yet\" notice when empty. Returns `:ok`."
   def render_links(links) do
     case links do
       [] ->
@@ -38,6 +41,81 @@ defmodule Bmark.CLI.Output do
     |> Enum.map(fn item -> item |> fun.() |> String.length() end)
     |> Enum.max(fn -> 0 end)
   end
+
+  @doc "Prints `links` as a pretty-printed JSON array (fields: alias, url, tags, visit_count, timestamps). Returns `:ok`."
+  def render_links_json(links) do
+    links
+    |> Enum.map(&link_json/1)
+    |> print_json()
+  end
+
+  @doc "Prints a single link as a pretty-printed JSON object. Returns `:ok`."
+  def render_link_json(link) do
+    link |> link_json() |> print_json()
+  end
+
+  @doc "Prints `{tag, count}` tuples as an aligned table, or a notice when empty. Returns `:ok`."
+  def render_tags([]) do
+    IO.puts("No tags yet")
+    :ok
+  end
+
+  def render_tags(tag_counts) do
+    tag_width =
+      max(
+        String.length("TAG"),
+        tag_counts |> Enum.map(fn {t, _} -> String.length(t) end) |> Enum.max(fn -> 0 end)
+      )
+
+    count_width =
+      max(
+        String.length("COUNT"),
+        tag_counts
+        |> Enum.map(fn {_, c} -> String.length(Integer.to_string(c)) end)
+        |> Enum.max(fn -> 0 end)
+      )
+
+    IO.puts(
+      "| #{String.pad_trailing("TAG", tag_width)} | #{String.pad_leading("COUNT", count_width)} |"
+    )
+
+    IO.puts("|-#{String.duplicate("-", tag_width)}-|-#{String.duplicate("-", count_width)}-|")
+
+    Enum.each(tag_counts, fn {tag, count} ->
+      IO.puts(
+        "| #{String.pad_trailing(tag, tag_width)} | #{String.pad_leading(Integer.to_string(count), count_width)} |"
+      )
+    end)
+
+    :ok
+  end
+
+  @doc "Prints `{tag, count}` tuples as a pretty-printed JSON array. Returns `:ok`."
+  def render_tags_json(tag_counts) do
+    tag_counts
+    |> Enum.map(fn {tag, count} -> %{"tag" => tag, "count" => count} end)
+    |> print_json()
+  end
+
+  defp print_json(data) do
+    IO.puts(Jason.encode!(data, pretty: true))
+    :ok
+  end
+
+  defp link_json(link) do
+    %{
+      "short_alias" => link.short_alias,
+      "original_url" => link.original_url,
+      "tags" => Bmark.Tags.split(link.tags),
+      "visit_count" => link.visit_count,
+      "inserted_at" => timestamp(Map.get(link, :inserted_at)),
+      "updated_at" => timestamp(Map.get(link, :updated_at))
+    }
+  end
+
+  defp timestamp(nil), do: nil
+  defp timestamp(%NaiveDateTime{} = ndt), do: NaiveDateTime.to_iso8601(ndt)
+  defp timestamp(other), do: other
 
   defp tag_list(link) do
     case String.trim(link.tags || "") do

@@ -111,6 +111,16 @@ defmodule Bmark.CLITest do
     assert output =~ "No link found for alias: missing"
   end
 
+  test "edit not-found message reports the alias, not a leading flag" do
+    output =
+      capture_io(fn ->
+        assert {:error, :not_found} = CLI.run(["edit", "--url", "https://example.com", "missing"])
+      end)
+
+    assert output =~ "No link found for alias: missing"
+    refute output =~ "No link found for alias: --url"
+  end
+
   test "edit command requires at least one option" do
     output =
       capture_io(fn ->
@@ -687,6 +697,58 @@ defmodule Bmark.CLITest do
     assert output =~ "draft"
     assert output =~ "Dry run import completed: created=1, updated=0, skipped=0, failed=0"
     assert nil == Links.get_link_by_alias("preview")
+  end
+
+  test "import dry-run counts duplicate aliases within the file like a real import" do
+    import_path =
+      Path.join(
+        System.tmp_dir!(),
+        "bmark-import-dry-dup-#{System.unique_integer([:positive])}.json"
+      )
+
+    payload =
+      Jason.encode!([
+        %{"short_alias" => "dup", "original_url" => "https://one.example"},
+        %{"short_alias" => "dup", "original_url" => "https://two.example"}
+      ])
+
+    File.write!(import_path, payload)
+    on_exit(fn -> File.rm(import_path) end)
+
+    output =
+      capture_io(fn ->
+        assert :ok = CLI.run(["import", import_path, "--dry-run"])
+      end)
+
+    # The second "dup" is no longer new, so it is skipped (default mode), not
+    # counted as a second create.
+    assert output =~ "Dry run import completed: created=1, updated=0, skipped=1, failed=0"
+    assert nil == Links.get_link_by_alias("dup")
+  end
+
+  test "import dry-run counts duplicate aliases as updates under upsert mode" do
+    import_path =
+      Path.join(
+        System.tmp_dir!(),
+        "bmark-import-dry-dup-upsert-#{System.unique_integer([:positive])}.json"
+      )
+
+    payload =
+      Jason.encode!([
+        %{"short_alias" => "dup", "original_url" => "https://one.example"},
+        %{"short_alias" => "dup", "original_url" => "https://two.example"}
+      ])
+
+    File.write!(import_path, payload)
+    on_exit(fn -> File.rm(import_path) end)
+
+    output =
+      capture_io(fn ->
+        assert :ok = CLI.run(["import", import_path, "--dry-run", "--mode", "upsert"])
+      end)
+
+    assert output =~ "Dry run import completed: created=1, updated=1, skipped=0, failed=0"
+    assert nil == Links.get_link_by_alias("dup")
   end
 
   test "backup command creates timestamped file" do

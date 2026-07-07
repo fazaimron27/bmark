@@ -24,3 +24,6 @@ bmark-*.tar
 
 # Ignore the Elixir Language Server artifacts.
 .elixir_ls/
+
+# Local bookmark backups (default target of "mix bmark backup").
+/backups/

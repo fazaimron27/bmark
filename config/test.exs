@@ -1,7 +1,8 @@
 import Config
 
+# Inherits adapter and pool_size from config/config.exs; overrides the
+# database path and uses the SQL Sandbox so tests roll back per test.
 config :bmark, Bmark.Repo,
-  adapter: Ecto.Adapters.SQLite3,
   database: Path.join(System.tmp_dir!(), "bmark_test.sqlite3"),
   pool: Ecto.Adapters.SQL.Sandbox,
-  pool_size: 5
+  log: false

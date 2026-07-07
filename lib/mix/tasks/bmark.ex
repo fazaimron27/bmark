@@ -4,39 +4,19 @@ defmodule Mix.Tasks.Bmark do
   @shortdoc "Local bookmark commands"
   @requirements ["app.start"]
 
-  @moduledoc """
-  Local bookmark commands.
-
-      mix bmark add <short_alias> <original_url> [--tags <comma_separated_tags>]
-      mix bmark edit <short_alias> [--url <original_url>] [--tags <comma_separated_tags>] [--rename <new_alias>]
-      mix bmark get <short_alias>
-      mix bmark open [--incognito] <short_alias>
-      mix bmark open [--incognito] --search <text>
-      mix bmark rm <short_alias>
-      mix bmark list [--prefix <alias_prefix>] [--tag <tag>] [--search <text>] [--top <count>]
-      mix bmark export <file_path>
-      mix bmark import <file_path> [--mode <skip|upsert>] [--dry-run]
-      mix bmark backup [--dir <directory>]
-      mix bmark completion fish
-      mix bmark help
-
-    Aliases:
-
-      mix bmark a <short_alias> <original_url>
-      mix bmark e <short_alias> [--url <original_url>] [--tags <comma_separated_tags>] [--rename <new_alias>]
-      mix bmark g <short_alias>
-      mix bmark o <short_alias>
-      mix bmark r <short_alias>
-      mix bmark ls
-        mix bmark ex <file_path>
-          mix bmark im <file_path>
-        mix bmark bk
-      mix bmark c fish
-  """
+  # Derived from Bmark.CLI.Spec so `mix help bmark` / ExDoc stay in sync with the
+  # command surface. See Bmark.CLI.Help for the runtime `mix bmark help` output.
+  @moduledoc Bmark.CLI.Spec.moduledoc()
 
   @impl Mix.Task
   def run(args) do
-    Bmark.CLI.run(args)
-    :ok
+    # `Bmark.CLI.run/1` returns `:ok` or `{:error, reason}`. Translate that into
+    # the process exit status so the command is scriptable (`mix bmark get x &&
+    # ...`). User-facing messages are already printed by the command itself, so
+    # here we only set a non-zero exit code — no extra output.
+    case Bmark.CLI.run(args) do
+      :ok -> :ok
+      {:error, _reason} -> exit({:shutdown, 1})
+    end
   end
 end

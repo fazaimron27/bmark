@@ -91,7 +91,8 @@ defmodule Bmark.CLI.OpeningTest do
     url = "https://hex.pm"
 
     linux = Opening.incognito_candidates(url, {:unix, :linux})
-    assert {"google-chrome", ["--incognito", ^url]} = hd(linux)
+    assert {"zen-browser", ["--private-window", ^url]} = hd(linux)
+    assert {"google-chrome", ["--incognito", url]} in linux
     assert {"firefox", ["--private-window", url]} in linux
 
     darwin = Opening.incognito_candidates(url, {:unix, :darwin})

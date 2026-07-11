@@ -173,6 +173,7 @@ defmodule Bmark.CLI.Opening do
   @doc "Returns the ordered `{command, args}` incognito candidates for `url` on `os_type` (pure; no executable lookup)."
   def incognito_candidates(url, {:unix, :linux}) do
     [
+      {"zen-browser", ["--private-window", url]},
       {"google-chrome", ["--incognito", url]},
       {"chromium", ["--incognito", url]},
       {"chromium-browser", ["--incognito", url]},

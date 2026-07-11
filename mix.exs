@@ -25,7 +25,10 @@ defmodule Bmark.MixProject do
     [
       {:ecto_sql, "~> 3.13"},
       {:ecto_sqlite3, "~> 0.21"},
-      {:jason, "~> 1.4"}
+      {:jason, "~> 1.4"},
+      {:req, "~> 0.5"},
+      {:dotenvy, "~> 1.0"},
+      {:argon2_elixir, "~> 4.0"}
     ]
   end
 end

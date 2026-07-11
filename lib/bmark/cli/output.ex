@@ -97,6 +97,30 @@ defmodule Bmark.CLI.Output do
     |> print_json()
   end
 
+  @doc "Prints a sync summary line (pulled/pushed/unchanged), noting a dry run. Returns `:ok`."
+  def render_sync_result(%Bmark.Sync.Result{} = result) do
+    prefix = if result.dry_run, do: "Dry run sync completed", else: "Sync completed"
+
+    IO.puts(
+      "#{prefix}: pulled=#{result.pulled}, pushed=#{result.pushed}, unchanged=#{result.unchanged}"
+    )
+
+    :ok
+  end
+
+  @doc "Prints a purge summary line (local/remote tombstones removed), noting a dry run. Returns `:ok`."
+  def render_purge_result(%Bmark.Purge.Result{} = result) do
+    prefix = if result.dry_run, do: "Dry run purge completed", else: "Purge completed"
+
+    remote =
+      if result.remote_synced,
+        do: "remote=#{result.remote}",
+        else: "remote=skipped (not configured)"
+
+    IO.puts("#{prefix}: local=#{result.local}, #{remote}")
+    :ok
+  end
+
   defp print_json(data) do
     IO.puts(Jason.encode!(data, pretty: true))
     :ok

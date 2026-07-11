@@ -101,4 +101,65 @@ defmodule Bmark.CLI.OptionsTest do
 
     assert opts[:dir] == "tmp/backups"
   end
+
+  test "parse_sync_options defaults to no flags" do
+    assert {:ok, opts} = Options.parse_sync_options([], fn -> {:error, :invalid_command} end)
+    refute Keyword.get(opts, :dry_run, false)
+  end
+
+  test "parse_sync_options supports --dry-run" do
+    assert {:ok, opts} =
+             Options.parse_sync_options(["--dry-run"], fn -> {:error, :invalid_command} end)
+
+    assert opts[:dry_run] == true
+  end
+
+  test "parse_sync_options rejects positional arguments" do
+    output =
+      capture_io(fn ->
+        assert {:error, :invalid_command} =
+                 Options.parse_sync_options(["extra"], fn -> {:error, :invalid_command} end)
+      end)
+
+    assert output =~ "Usage: mix bmark sync [--dry-run]"
+  end
+
+  test "parse_rm_options returns the alias with force defaulting off" do
+    assert {:ok, {"gh", opts}} =
+             Options.parse_rm_options(["gh"], fn -> {:error, :invalid_command} end)
+
+    refute Keyword.get(opts, :force, false)
+  end
+
+  test "parse_rm_options supports --force" do
+    assert {:ok, {"gh", opts}} =
+             Options.parse_rm_options(["--force", "gh"], fn -> {:error, :invalid_command} end)
+
+    assert opts[:force] == true
+  end
+
+  test "parse_rm_options requires exactly one alias" do
+    output =
+      capture_io(fn ->
+        assert {:error, :invalid_command} =
+                 Options.parse_rm_options([], fn -> {:error, :invalid_command} end)
+      end)
+
+    assert output =~ "Usage: mix bmark rm [--force] <short_alias>"
+  end
+
+  test "parse_purge_options supports --dry-run and rejects positionals" do
+    assert {:ok, opts} =
+             Options.parse_purge_options(["--dry-run"], fn -> {:error, :invalid_command} end)
+
+    assert opts[:dry_run] == true
+
+    output =
+      capture_io(fn ->
+        assert {:error, :invalid_command} =
+                 Options.parse_purge_options(["x"], fn -> {:error, :invalid_command} end)
+      end)
+
+    assert output =~ "Usage: mix bmark purge [--dry-run]"
+  end
 end

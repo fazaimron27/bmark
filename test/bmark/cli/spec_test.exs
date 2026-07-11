@@ -23,6 +23,8 @@ defmodule Bmark.CLI.SpecTest do
              "ex" => "export",
              "im" => "import",
              "bk" => "backup",
+             "sy" => "sync",
+             "pu" => "purge",
              "c" => "completion"
            }
   end

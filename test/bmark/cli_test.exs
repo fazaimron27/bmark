@@ -369,6 +369,36 @@ defmodule Bmark.CLITest do
     assert output =~ "No link found for alias: missing"
   end
 
+  test "rm --force hard-deletes without leaving a tombstone" do
+    {:ok, _link} = Links.create_link(%{short_alias: "tmp", original_url: "https://example.com"})
+
+    output =
+      capture_io(fn ->
+        assert :ok = CLI.run(["rm", "--force", "tmp"])
+      end)
+
+    assert output =~ "Force-removed alias: tmp"
+    assert nil == Links.get_link_by_alias("tmp")
+    assert 0 == Links.count_tombstones()
+  end
+
+  test "purge command reports local-only when no Turso target is set" do
+    Application.delete_env(:bmark, :turso)
+    System.delete_env("TURSO_DATABASE_URL")
+    System.delete_env("TURSO_AUTH_TOKEN")
+
+    {:ok, _} = Links.create_link(%{short_alias: "tmp", original_url: "https://example.com"})
+    {:ok, _} = Links.delete_link_by_alias("tmp")
+
+    output =
+      capture_io(fn ->
+        assert :ok = CLI.run(["purge"])
+      end)
+
+    assert output =~ "Purge completed: local=1, remote=skipped (not configured)"
+    assert 0 == Links.count_tombstones()
+  end
+
   test "list command prints all links in alias order" do
     {:ok, _} = Links.create_link(%{short_alias: "zeta", original_url: "https://z.example"})
     {:ok, _} = Links.create_link(%{short_alias: "alpha", original_url: "https://a.example"})
@@ -772,6 +802,41 @@ defmodule Bmark.CLITest do
     assert length(files) == 1
     assert hd(files) =~ "bmark-backup-"
     assert hd(files) =~ ".json"
+  end
+
+  test "sync command reports it is not configured when no Turso target is set" do
+    Application.delete_env(:bmark, :turso)
+    System.delete_env("TURSO_DATABASE_URL")
+    System.delete_env("TURSO_AUTH_TOKEN")
+
+    output =
+      capture_io(fn ->
+        assert {:error, :not_configured} = CLI.run(["sync"])
+      end)
+
+    assert output =~ "Turso sync is not configured"
+  end
+
+  test "sync command prints a summary using the stub client" do
+    {:ok, agent} = Agent.start_link(fn -> %{} end)
+    Application.put_env(:bmark, :turso_stub_agent, agent)
+    Application.put_env(:bmark, :turso_client, Bmark.Turso.StubClient)
+    Application.put_env(:bmark, :turso, url: "https://test.turso.io", auth_token: "tok")
+
+    on_exit(fn ->
+      Application.delete_env(:bmark, :turso_stub_agent)
+      Application.delete_env(:bmark, :turso_client)
+      Application.delete_env(:bmark, :turso)
+    end)
+
+    {:ok, _} = Links.create_link(%{short_alias: "gh", original_url: "https://github.com"})
+
+    output =
+      capture_io(fn ->
+        assert :ok = CLI.run(["sync"])
+      end)
+
+    assert output =~ "Sync completed: pulled=0, pushed=1, unchanged=0"
   end
 
   test "completion command prints fish script" do

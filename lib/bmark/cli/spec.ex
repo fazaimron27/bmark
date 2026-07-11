@@ -136,10 +136,19 @@ defmodule Bmark.CLI.Spec do
       name: "rm",
       aliases: ["r", "del", "delete"],
       desc: "Remove a bookmark",
-      usage: ["rm <short_alias>"],
+      usage: ["rm [--force] <short_alias>"],
       complete: :alias,
       subvalues: [],
-      flags: []
+      flags: [
+        %{
+          key: :force,
+          long: "force",
+          short: "f",
+          type: :boolean,
+          desc: "Hard-delete now (no tombstone)",
+          values: []
+        }
+      ]
     },
     %{
       name: "list",
@@ -256,6 +265,42 @@ defmodule Bmark.CLI.Spec do
       subvalues: [],
       flags: [
         %{key: :dir, long: "dir", short: "d", type: :string, desc: "Backup directory", values: []}
+      ]
+    },
+    %{
+      name: "sync",
+      aliases: ["sy"],
+      desc: "Sync bookmarks with Turso cloud",
+      usage: ["sync [--dry-run]"],
+      complete: :none,
+      subvalues: [],
+      flags: [
+        %{
+          key: :dry_run,
+          long: "dry-run",
+          short: "n",
+          type: :boolean,
+          desc: "Preview only, do not write",
+          values: []
+        }
+      ]
+    },
+    %{
+      name: "purge",
+      aliases: ["pu"],
+      desc: "Delete tombstones forever (local + remote)",
+      usage: ["purge [--dry-run]"],
+      complete: :none,
+      subvalues: [],
+      flags: [
+        %{
+          key: :dry_run,
+          long: "dry-run",
+          short: "n",
+          type: :boolean,
+          desc: "Preview only, do not write",
+          values: []
+        }
       ]
     },
     %{

@@ -6,14 +6,16 @@ Usage:
   mix bmark get <short_alias> [--json] [--copy]
   mix bmark open [--incognito] <short_alias>
   mix bmark open [--incognito] --search <text>
-  mix bmark rm <short_alias>
+  mix bmark rm [--force] <short_alias>
   mix bmark list [--prefix <alias_prefix>] [--tag <tag>] [--search <text>] [--top <count>] [--sort <field>] [--json]
   mix bmark tags [--json]
   mix bmark export <file_path>
   mix bmark import <file_path> [--mode <skip|upsert>] [--dry-run]
   mix bmark backup [--dir <directory>]
+  mix bmark sync [--dry-run]
+  mix bmark purge [--dry-run]
   mix bmark help
   mix bmark completion fish
 
 Aliases:
-  a => add, e => edit, g => get, o => open, r|del|delete => rm, ls => list, tg => tags, ex => export, im => import, bk => backup, c => completion
+  a => add, e => edit, g => get, o => open, r|del|delete => rm, ls => list, tg => tags, ex => export, im => import, bk => backup, sy => sync, pu => purge, c => completion

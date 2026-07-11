@@ -73,20 +73,28 @@ defmodule Bmark.CLI.Commands do
     end
   end
 
-  def run(["rm", short_alias]) do
-    # Capture the record before deleting so we can print a restore hint — rm is
-    # otherwise irreversible, and this keeps recovery scriptable (no prompt).
-    link = Links.get_link_by_alias(short_alias)
+  def run(["rm" | args]) do
+    with {:ok, {short_alias, rm_opts}} <- parse_rm_options(args) do
+      # Capture the record before deleting so we can print a restore hint — rm is
+      # otherwise irreversible, and this keeps recovery scriptable (no prompt).
+      link = Links.get_link_by_alias(short_alias)
+      force? = Keyword.get(rm_opts, :force, false)
 
-    case Links.delete_link_by_alias(short_alias) do
-      {:ok, _link} ->
-        IO.puts("Removed alias: #{short_alias}")
-        IO.puts("Restore with: #{restore_command(link)}")
-        :ok
+      delete_result =
+        if force?,
+          do: Links.hard_delete_by_alias(short_alias),
+          else: Links.delete_link_by_alias(short_alias)
 
-      {:error, :not_found} ->
-        IO.puts("No link found for alias: #{short_alias}")
-        {:error, :not_found}
+      case delete_result do
+        {:ok, _link} ->
+          IO.puts(removed_message(short_alias, force?))
+          IO.puts("Restore with: #{restore_command(link)}")
+          :ok
+
+        {:error, :not_found} ->
+          IO.puts("No link found for alias: #{short_alias}")
+          {:error, :not_found}
+      end
     end
   end
 
@@ -185,6 +193,92 @@ defmodule Bmark.CLI.Commands do
     end
   end
 
+  def run(["sync" | args]) do
+    with {:ok, sync_opts} <- parse_sync_options(args),
+         {:ok, result} <- Bmark.Sync.run([on_progress: &IO.puts/1] ++ sync_opts) do
+      Output.render_sync_result(result)
+      :ok
+    else
+      {:error, :invalid_command} ->
+        {:error, :invalid_command}
+
+      {:error, :not_configured} ->
+        IO.puts(Bmark.Turso.Config.setup_message())
+        {:error, :not_configured}
+
+      {:error, :remote_encrypted} ->
+        IO.puts("The remote database is encrypted. Set BMARK_SYNC_KEY to your passphrase.")
+        {:error, :sync_failed}
+
+      {:error, :decryption_failed} ->
+        IO.puts("Decryption failed — wrong BMARK_SYNC_KEY for this remote database.")
+        {:error, :sync_failed}
+
+      {:error, {:turso_http_error, status, _body}} when status in [401, 403] ->
+        IO.puts(Bmark.Turso.Config.auth_error_message())
+        {:error, :sync_failed}
+
+      {:error, {:turso_http_error, status, body}} ->
+        IO.puts(
+          "Failed to sync: remote returned HTTP #{status}. #{Bmark.Turso.Config.http_error_detail(body)}"
+        )
+
+        {:error, :sync_failed}
+
+      {:error, {:turso_transport_error, _reason}} ->
+        IO.puts(
+          "Failed to sync: could not reach the remote. Check TURSO_DATABASE_URL and your connection."
+        )
+
+        {:error, :sync_failed}
+
+      {:error, reason} ->
+        IO.puts("Failed to sync: #{inspect(reason)}")
+        {:error, :sync_failed}
+    end
+  end
+
+  def run(["purge" | args]) do
+    with {:ok, purge_opts} <- parse_purge_options(args),
+         {:ok, result} <- Bmark.Purge.run([on_progress: &IO.puts/1] ++ purge_opts) do
+      Output.render_purge_result(result)
+      :ok
+    else
+      {:error, :invalid_command} ->
+        {:error, :invalid_command}
+
+      {:error, :remote_encrypted} ->
+        IO.puts("The remote database is encrypted. Set BMARK_SYNC_KEY to your passphrase.")
+        {:error, :purge_failed}
+
+      {:error, :decryption_failed} ->
+        IO.puts("Decryption failed — wrong BMARK_SYNC_KEY for this remote database.")
+        {:error, :purge_failed}
+
+      {:error, {:turso_http_error, status, _body}} when status in [401, 403] ->
+        IO.puts(Bmark.Turso.Config.auth_error_message())
+        {:error, :purge_failed}
+
+      {:error, {:turso_http_error, status, body}} ->
+        IO.puts(
+          "Failed to purge: remote returned HTTP #{status}. #{Bmark.Turso.Config.http_error_detail(body)}"
+        )
+
+        {:error, :purge_failed}
+
+      {:error, {:turso_transport_error, _reason}} ->
+        IO.puts(
+          "Failed to purge: could not reach the remote. Check TURSO_DATABASE_URL and your connection."
+        )
+
+        {:error, :purge_failed}
+
+      {:error, reason} ->
+        IO.puts("Failed to purge: #{inspect(reason)}")
+        {:error, :purge_failed}
+    end
+  end
+
   def run(["completion", "fish"]) do
     IO.write(Completion.fish_script())
     :ok
@@ -250,6 +344,11 @@ defmodule Bmark.CLI.Commands do
     end
   end
 
+  # "Removed" for a soft delete (tombstone that syncs), "Force-removed" for a
+  # hard delete that leaves no tombstone.
+  defp removed_message(short_alias, true), do: "Force-removed alias: #{short_alias}"
+  defp removed_message(short_alias, false), do: "Removed alias: #{short_alias}"
+
   # Builds a ready-to-run command that recreates a just-deleted link, including
   # its tags (visit_count is not restorable via `add` and is intentionally lost).
   defp restore_command(nil), do: "mix bmark add <short_alias> <original_url>"
@@ -297,6 +396,18 @@ defmodule Bmark.CLI.Commands do
 
   defp parse_backup_options(args) do
     Options.parse_backup_options(args, &invalid_command/0)
+  end
+
+  defp parse_sync_options(args) do
+    Options.parse_sync_options(args, &invalid_command/0)
+  end
+
+  defp parse_rm_options(args) do
+    Options.parse_rm_options(args, &invalid_command/0)
+  end
+
+  defp parse_purge_options(args) do
+    Options.parse_purge_options(args, &invalid_command/0)
   end
 
   defp invalid_command do

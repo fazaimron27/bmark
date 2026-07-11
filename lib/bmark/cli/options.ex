@@ -31,6 +31,12 @@ defmodule Bmark.CLI.Options do
   @import_aliases Spec.parser_aliases("import")
   @backup_switches Spec.switches("backup")
   @backup_aliases Spec.parser_aliases("backup")
+  @sync_switches Spec.switches("sync")
+  @sync_aliases Spec.parser_aliases("sync")
+  @rm_switches Spec.switches("rm")
+  @rm_aliases Spec.parser_aliases("rm")
+  @purge_switches Spec.switches("purge")
+  @purge_aliases Spec.parser_aliases("purge")
 
   # Allowed values for `list --sort`, sourced from the spec's flag metadata.
   @sort_fields Spec.sort_values()
@@ -260,6 +266,61 @@ defmodule Bmark.CLI.Options do
 
       true ->
         {:ok, [dir: dir]}
+    end
+  end
+
+  def parse_sync_options(args, invalid_command_handler) do
+    {opts, rest, invalid} =
+      OptionParser.parse(args, strict: @sync_switches, aliases: @sync_aliases)
+
+    cond do
+      invalid != [] ->
+        IO.puts("Invalid sync options")
+        invalid_command_handler.()
+
+      rest != [] ->
+        IO.puts("Usage: mix bmark sync [--dry-run]")
+        {:error, :invalid_command}
+
+      true ->
+        {:ok, opts}
+    end
+  end
+
+  def parse_rm_options(args, invalid_command_handler) do
+    {opts, rest, invalid} =
+      OptionParser.parse(args, strict: @rm_switches, aliases: @rm_aliases)
+
+    cond do
+      invalid != [] ->
+        IO.puts("Invalid rm options")
+        invalid_command_handler.()
+
+      length(rest) != 1 ->
+        IO.puts("Usage: mix bmark rm [--force] <short_alias>")
+        {:error, :invalid_command}
+
+      true ->
+        [short_alias] = rest
+        {:ok, {short_alias, opts}}
+    end
+  end
+
+  def parse_purge_options(args, invalid_command_handler) do
+    {opts, rest, invalid} =
+      OptionParser.parse(args, strict: @purge_switches, aliases: @purge_aliases)
+
+    cond do
+      invalid != [] ->
+        IO.puts("Invalid purge options")
+        invalid_command_handler.()
+
+      rest != [] ->
+        IO.puts("Usage: mix bmark purge [--dry-run]")
+        {:error, :invalid_command}
+
+      true ->
+        {:ok, opts}
     end
   end
 end

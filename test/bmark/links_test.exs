@@ -113,6 +113,101 @@ defmodule Bmark.LinksTest do
     end
   end
 
+  describe "delete_link_by_alias/1 (soft delete)" do
+    test "tombstones the row and hides it from reads" do
+      {:ok, _} = Links.create_link(%{short_alias: "tmp", original_url: "https://example.com"})
+
+      assert {:ok, deleted} = Links.delete_link_by_alias("tmp")
+      assert deleted.deleted_at != nil
+
+      # Hidden from every read path.
+      assert nil == Links.get_link_by_alias("tmp")
+      assert [] == Links.list_links()
+      assert [] == Links.list_links(search: "tmp")
+    end
+
+    test "excludes tombstoned links' tags from list_tags/0" do
+      {:ok, _} =
+        Links.create_link(%{short_alias: "a", original_url: "https://a.example", tags: "gone"})
+
+      {:ok, _} =
+        Links.create_link(%{short_alias: "b", original_url: "https://b.example", tags: "kept"})
+
+      {:ok, _} = Links.delete_link_by_alias("a")
+
+      tags = Links.list_tags() |> Enum.map(&elem(&1, 0))
+      assert "kept" in tags
+      refute "gone" in tags
+    end
+
+    test "returns not_found when the alias is absent or already tombstoned" do
+      {:ok, _} = Links.create_link(%{short_alias: "tmp", original_url: "https://example.com"})
+      {:ok, _} = Links.delete_link_by_alias("tmp")
+
+      assert {:error, :not_found} = Links.delete_link_by_alias("tmp")
+      assert {:error, :not_found} = Links.delete_link_by_alias("never")
+    end
+
+    test "re-adding a tombstoned alias resurrects it with a reset visit count" do
+      {:ok, link} =
+        Links.create_link(%{short_alias: "tmp", original_url: "https://old.example", tags: "x"})
+
+      _ = Links.increment_visit_count(link)
+      {:ok, _} = Links.delete_link_by_alias("tmp")
+
+      assert {:ok, revived} =
+               Links.create_link(%{short_alias: "tmp", original_url: "https://new.example"})
+
+      assert revived.deleted_at == nil
+      assert revived.visit_count == 0
+      assert revived.original_url == "https://new.example"
+      # Same physical row is reused, not a duplicate.
+      assert revived.id == link.id
+      assert %{short_alias: "tmp"} = Links.get_link_by_alias("tmp")
+    end
+  end
+
+  describe "hard_delete_by_alias/1 and purge_tombstones/0" do
+    test "hard delete removes a live row entirely, leaving no tombstone" do
+      {:ok, _} = Links.create_link(%{short_alias: "tmp", original_url: "https://example.com"})
+
+      assert {:ok, _} = Links.hard_delete_by_alias("tmp")
+      assert nil == Links.get_link_by_alias("tmp")
+      assert 0 == Links.count_tombstones()
+      # A fresh add gets a brand-new row (no resurrected tombstone).
+      assert {:ok, revived} =
+               Links.create_link(%{short_alias: "tmp", original_url: "https://x.example"})
+
+      assert revived.visit_count == 0
+    end
+
+    test "hard delete also removes an existing tombstone" do
+      {:ok, _} = Links.create_link(%{short_alias: "tmp", original_url: "https://example.com"})
+      {:ok, _} = Links.delete_link_by_alias("tmp")
+      assert 1 == Links.count_tombstones()
+
+      assert {:ok, _} = Links.hard_delete_by_alias("tmp")
+      assert 0 == Links.count_tombstones()
+    end
+
+    test "hard delete returns not_found for an unknown alias" do
+      assert {:error, :not_found} = Links.hard_delete_by_alias("nope")
+    end
+
+    test "purge_tombstones removes only tombstoned rows and returns the count" do
+      {:ok, _} = Links.create_link(%{short_alias: "live", original_url: "https://live.example"})
+      {:ok, _} = Links.create_link(%{short_alias: "dead1", original_url: "https://d1.example"})
+      {:ok, _} = Links.create_link(%{short_alias: "dead2", original_url: "https://d2.example"})
+      {:ok, _} = Links.delete_link_by_alias("dead1")
+      {:ok, _} = Links.delete_link_by_alias("dead2")
+
+      assert {:ok, 2} = Links.purge_tombstones()
+      assert 0 == Links.count_tombstones()
+      # Live link untouched.
+      assert %{short_alias: "live"} = Links.get_link_by_alias("live")
+    end
+  end
+
   describe "list_links/1" do
     test "filters by exact tag" do
       {:ok, _} =

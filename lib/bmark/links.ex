@@ -13,11 +13,31 @@ defmodule Bmark.Links do
   alias Bmark.Link
   alias Bmark.Repo
 
-  @doc "Inserts a new link from `attrs`, returning `{:ok, link}` or `{:error, changeset}`."
+  @doc """
+  Inserts a new link from `attrs`, returning `{:ok, link}` or `{:error, changeset}`.
+
+  If a *tombstoned* row already exists for the alias (soft-deleted, see
+  `delete_link_by_alias/1`), it is resurrected in place — its `deleted_at` is
+  cleared and `visit_count` reset — rather than inserting a duplicate. This keeps
+  `mix bmark add` working after an `rm`, and lets the reused row carry a bumped
+  `updated_at` so the resurrection wins the next sync over a remote tombstone.
+  """
   def create_link(attrs) do
-    %Link{}
-    |> Link.changeset(attrs)
-    |> Repo.insert()
+    short_alias = Map.get(attrs, :short_alias) || Map.get(attrs, "short_alias")
+
+    case short_alias && fetch_any_by_alias(short_alias) do
+      %Link{deleted_at: %NaiveDateTime{}} = tombstone ->
+        tombstone
+        |> Link.changeset(attrs)
+        |> Ecto.Changeset.put_change(:deleted_at, nil)
+        |> Ecto.Changeset.put_change(:visit_count, 0)
+        |> Repo.update()
+
+      _ ->
+        %Link{}
+        |> Link.changeset(attrs)
+        |> Repo.insert()
+    end
   end
 
   @doc """
@@ -29,8 +49,15 @@ defmodule Bmark.Links do
     Repo.transaction(fun)
   end
 
-  @doc "Fetches the link with the given alias, or `nil` if none exists."
+  @doc "Fetches the live (non-tombstoned) link with the given alias, or `nil` if none exists."
   def get_link_by_alias(short_alias) when is_binary(short_alias) do
+    Repo.one(from(l in Link, where: l.short_alias == ^short_alias and is_nil(l.deleted_at)))
+  end
+
+  # Fetches a row by alias including a tombstoned one — used by resurrection
+  # (`create_link/1`) and sync (`upsert_synced_link/1`), which must see the dead
+  # row to update it in place rather than colliding on the alias.
+  defp fetch_any_by_alias(short_alias) when is_binary(short_alias) do
     Repo.get_by(Link, short_alias: short_alias)
   end
 
@@ -85,9 +112,9 @@ defmodule Bmark.Links do
 
     base_query =
       if is_binary(prefix) and prefix != "" do
-        from(l in Link, where: like(l.short_alias, ^"#{prefix}%"))
+        from(l in Link, where: is_nil(l.deleted_at) and like(l.short_alias, ^"#{prefix}%"))
       else
-        Link
+        from(l in Link, where: is_nil(l.deleted_at))
       end
 
     base_query =
@@ -143,7 +170,7 @@ defmodule Bmark.Links do
   splits and tallies them in Elixir (see `Bmark.Tags`).
   """
   def list_tags do
-    from(l in Link, select: l.tags)
+    from(l in Link, where: is_nil(l.deleted_at), select: l.tags)
     |> Repo.all()
     |> Enum.flat_map(&Bmark.Tags.split/1)
     |> Enum.map(&String.downcase/1)
@@ -151,15 +178,59 @@ defmodule Bmark.Links do
     |> Enum.sort_by(fn {tag, count} -> {-count, tag} end)
   end
 
-  @doc "Deletes the link with the given alias, or returns `{:error, :not_found}`."
+  @doc """
+  Soft-deletes the live link with the given alias by stamping `deleted_at`
+  (and bumping `updated_at`), turning it into a tombstone. Returns the tombstoned
+  `{:ok, link}` or `{:error, :not_found}` if there's no live row.
+
+  The row is retained so the deletion can propagate through `mix bmark sync`
+  (see `Bmark.Sync`); every read path filters tombstones out, so it disappears
+  from the user's view immediately. Re-adding the alias resurrects the row
+  (see `create_link/1`).
+  """
   def delete_link_by_alias(short_alias) when is_binary(short_alias) do
     case get_link_by_alias(short_alias) do
       nil ->
         {:error, :not_found}
 
       link ->
-        Repo.delete(link)
+        link
+        |> Ecto.Changeset.change(
+          deleted_at: NaiveDateTime.utc_now() |> NaiveDateTime.truncate(:second)
+        )
+        |> Repo.update()
     end
+  end
+
+  @doc """
+  Physically deletes the row for `short_alias` — live or already tombstoned —
+  bypassing the soft-delete tombstone. Returns `{:ok, link}` or
+  `{:error, :not_found}`.
+
+  This is what `mix bmark rm --force` calls. Unlike `delete_link_by_alias/1`, it
+  leaves no tombstone, so under sync the alias can reappear from the remote until
+  it's removed there too (see `Bmark.Purge`). Without sync it's a permanent local
+  delete.
+  """
+  def hard_delete_by_alias(short_alias) when is_binary(short_alias) do
+    case fetch_any_by_alias(short_alias) do
+      nil -> {:error, :not_found}
+      link -> Repo.delete(link)
+    end
+  end
+
+  @doc "Counts tombstoned (soft-deleted) rows."
+  def count_tombstones do
+    Repo.one(from(l in Link, where: not is_nil(l.deleted_at), select: count(l.id)))
+  end
+
+  @doc """
+  Permanently deletes every tombstoned row locally, returning `{:ok, count}` of
+  rows removed. Used by `mix bmark purge`; live links are untouched.
+  """
+  def purge_tombstones do
+    {count, _} = Repo.delete_all(from(l in Link, where: not is_nil(l.deleted_at)))
+    {:ok, count}
   end
 
   @doc """
@@ -189,6 +260,38 @@ defmodule Bmark.Links do
     |> Repo.update_all(inc: [visit_count: 1])
 
     Repo.get(Link, id)
+  end
+
+  @doc """
+  Inserts or updates a link pulled from a sync source, keyed by `short_alias`.
+
+  Unlike `create_link/1`/`update_link_by_alias/2`, this preserves the incoming
+  `:inserted_at`/`:updated_at` timestamps (via `Link.sync_changeset/2`) so the
+  merge result mirrors the winning record exactly rather than stamping a new
+  `updated_at`. `attrs` may use atom or string keys. Returns `{:ok, link}` or
+  `{:error, changeset}`.
+  """
+  def upsert_synced_link(attrs) when is_map(attrs) do
+    short_alias = Map.get(attrs, :short_alias) || Map.get(attrs, "short_alias")
+
+    link =
+      case short_alias && fetch_any_by_alias(short_alias) do
+        %Link{} = existing -> existing
+        _ -> %Link{}
+      end
+
+    link
+    |> Link.sync_changeset(attrs)
+    |> Repo.insert_or_update()
+  end
+
+  @doc """
+  Returns *every* row, including tombstones (soft-deleted links), ordered by
+  alias. Used only by `Bmark.Sync` — deletions can only propagate if the sync
+  layer can see the dead rows. Regular listing (`list_links/1`) hides them.
+  """
+  def list_all_for_sync do
+    Repo.all(from(l in Link, order_by: [asc: l.short_alias]))
   end
 
   # Lower is better: exact alias (0) < alias prefix (1) < alias substring (2) <

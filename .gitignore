@@ -27,3 +27,8 @@ bmark-*.tar
 
 # Local bookmark backups (default target of "mix bmark backup").
 /backups/
+
+# Local environment files with secrets (Turso sync credentials, etc.).
+# `.env.example` is committed as a template; real values go in `.env.local`.
+/.env
+/.env.local

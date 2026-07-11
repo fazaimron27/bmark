@@ -10,6 +10,11 @@ defmodule Mix.Tasks.Bmark do
 
   @impl Mix.Task
   def run(args) do
+    # Load `.env`/`.env.local` (if present) so cloud-sync credentials don't have
+    # to be exported by hand. Real environment variables take precedence, so
+    # this never overrides an explicit export. See Bmark.Env / Bmark.Turso.Config.
+    Bmark.Env.load()
+
     # `Bmark.CLI.run/1` returns `:ok` or `{:error, reason}`. Translate that into
     # the process exit status so the command is scriptable (`mix bmark get x &&
     # ...`). User-facing messages are already printed by the command itself, so
